@@ -92,6 +92,23 @@ def http(method, url, reintentos=2, **kw):
         return r.json()
 
 
+# ------------------------------------------------------- tipo de cambio
+_tasas = {}
+
+
+def tasa(de, a):
+    """Tipo de cambio del día (open.er-api.com, sin llave). None si no se pudo obtener."""
+    if de == a:
+        return 1.0
+    if de not in _tasas:
+        try:
+            r = requests.get(f"https://open.er-api.com/v6/latest/{de}", timeout=30).json()
+            _tasas[de] = r.get("rates", {}) if r.get("result") == "success" else {}
+        except (requests.RequestException, ValueError):
+            _tasas[de] = {}
+    return _tasas[de].get(a)
+
+
 # ---------------------------------------------------------------- Meta Ads
 def meta_get_todo(url, params):
     """GET con paginación de la Graph API."""
@@ -138,6 +155,7 @@ def meta(cliente, desde, hasta, ads_desde):
         fin = min(ini + dt.timedelta(days=13), fin_total)
         filas_api += tramo(ini, fin)
         ini = fin + dt.timedelta(days=1)
+    moneda = http("GET", f"{base}/{cuenta}", params={"access_token": token, "fields": "currency"}).get("currency")
     estados = {c["id"]: c.get("effective_status", "") for c in meta_get_todo(
         f"{base}/{cuenta}/campaigns",
         {"access_token": token, "fields": "id,effective_status", "limit": 500})}
@@ -189,7 +207,7 @@ def meta(cliente, desde, hasta, ads_desde):
             "r": round(suma_acciones(a.get("actions"), tipos), 2),
             "v": round(suma_acciones(a.get("action_values"), tipos_valor), 2),
         })
-    return filas, campanas, ads
+    return filas, campanas, ads, moneda
 
 
 def estado_meta(s):
@@ -278,7 +296,9 @@ def google(cliente, desde, hasta, ads_desde):
     for a in ads:
         for x in ("s", "r", "v"):
             a[x] = round(a[x], 2)
-    return filas, campanas, ads
+    cur = gaql(cid, "SELECT customer.currency_code FROM customer")
+    moneda = cur[0]["customer"]["currencyCode"] if cur else None
+    return filas, campanas, ads, moneda
 
 
 def estado_google(s):
@@ -290,14 +310,25 @@ def procesar(cliente, hoy):
     desde = (hoy - dt.timedelta(days=DIAS)).isoformat()
     hasta = hoy.isoformat()
     ads_desde = (hoy - dt.timedelta(days=29)).isoformat()
-    filas, campanas, ads, avisos, fallidas = [], {}, [], [], []
+    filas, campanas, ads, avisos, fallidas, conversiones = [], {}, [], [], [], []
 
     for nombre, fuente, clave in (("Meta Ads", meta, "meta_account_id"),
                                   ("Google Ads", google, "google_customer_id")):
         if not cliente.get(clave):
             continue
         try:
-            f, c, a = fuente(cliente, desde, hasta, ads_desde)
+            f, c, a, moneda = fuente(cliente, desde, hasta, ads_desde)
+            destino_mon = cliente.get("moneda", "USD")
+            if moneda and moneda != destino_mon:
+                t = tasa(moneda, destino_mon)
+                if t is None:
+                    raise RuntimeError(f"sin tipo de cambio {moneda}→{destino_mon}")
+                for x in f + a:
+                    x["s"] = round(x["s"] * t, 2)
+                    x["v"] = round(x["v"] * t, 2)
+                conversiones.append({"p": "m" if clave == "meta_account_id" else "g", "de": moneda,
+                                     "a": destino_mon, "tasa": round(t, 6)})
+                log(f"  {nombre}: convertido de {moneda} a {destino_mon} (tasa {t:.4f})")
             filas += f
             campanas.update(c)
             ads += a
@@ -325,6 +356,7 @@ def procesar(cliente, hoy):
         "campanas": campanas,
         "anuncios": ads,
         "avisos": avisos,
+        "conversiones": conversiones,
         "_fallidas": fallidas,
     }
 

@@ -197,6 +197,9 @@ function pintar(){
   const gen=new Date(D.generado);const min=Math.round((Date.now()-gen)/60000);
   $('upd').textContent=(esDemo?'Datos de ejemplo · ':'')+'Actualizado '+(min<2?'hace un momento':min<90?`hace ${min} min`:'el '+gen.toLocaleString(LOC,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}));
   $('avisos').innerHTML=(D.avisos||[]).map(a=>`<div class="aviso">${esc(a)} Mostramos los últimos datos disponibles.</div>`).join('');
+  const conv=(D.conversiones||[]).map(c=>`${PLAT[c.p]?.n||''} se reporta en ${esc(c.de)} y se convirtió a ${esc(c.a)} con el tipo de cambio del día (1 ${esc(c.de)} = ${new Intl.NumberFormat(LOC,{maximumFractionDigits:4}).format(c.tasa)} ${esc(c.a)}).`).join(' ');
+  const pl=(C.plataformas||[]).map(p=>PLAT[p].n).join(' y ')||'Meta Ads y Google Ads';
+  $('pie').textContent=`Datos tomados directamente de ${pl}. Las plataformas pueden ajustar las cifras de los últimos días.${conv?' '+conv:''}`;
   const plats=C.plataformas||['m','g'];if(plats.length<2)st.plat='todo';
   botones($('periodos'),PERIODOS,st.per,k=>st.per=k);
   $('plats').hidden=plats.length<2;
