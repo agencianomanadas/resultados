@@ -1,0 +1,6 @@
+clientes.json
+.env
+*.zip
+site/data/*.json
+__pycache__/
+.DS_Store

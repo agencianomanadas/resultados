@@ -1,0 +1,11 @@
+[
+  {
+    "slug": "nombre-cliente-x7k2p9",
+    "nombre": "Nombre que ve el cliente",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "ventas",
+    "meta_account_id": "act_123456789",
+    "google_customer_id": "123-456-7890"
+  }
+]
