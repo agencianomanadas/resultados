@@ -101,7 +101,8 @@ hilo.start()
 
 url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
     "client_id": client_id, "redirect_uri": redirect, "response_type": "code",
-    "scope": "https://www.googleapis.com/auth/adwords", "access_type": "offline",
+    "scope": "https://www.googleapis.com/auth/adwords https://www.googleapis.com/auth/analytics.readonly",
+    "access_type": "offline",
     "prompt": "consent", "state": estado, "login_hint": CORREO,
 })
 print(f"\n→ Se abre Google. Entra con {CORREO} y toca «Permitir».")
@@ -141,6 +142,23 @@ for lote in r.json():
     for f in lote.get("results", []):
         c = f["customerClient"]
         print(f"   ✔ {c.get('descriptiveName', '')} ({c['id']})")
+
+# GA4: propiedades que ve tu cuenta (para sesiones, carrito, pago y productos)
+print("\n→ Propiedades de GA4 a las que tienes acceso:")
+r = requests.get("https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200",
+                 headers={"Authorization": "Bearer " + acceso}, timeout=60)
+if r.status_code == 200:
+    props = [(a.get("displayName", ""), p.get("property", "").split("/")[-1], p.get("displayName", ""))
+             for a in r.json().get("accountSummaries", []) for p in a.get("propertySummaries", [])]
+    for cuenta, pid, nombre in props:
+        print(f"   • {nombre}  (ID {pid})  — cuenta {cuenta}")
+    if not props:
+        print("   (ninguna)")
+else:
+    msg = r.json().get("error", {}).get("message", r.text[:200]) if r.headers.get("content-type", "").startswith("application/json") else r.text[:200]
+    print(f"   No se pudo leer GA4: {msg}")
+    print("   Si dice que la API no está habilitada, actívala en el mismo proyecto de Google Cloud:")
+    print("   'Google Analytics Admin API' y 'Google Analytics Data API'. Luego vuelve a correr este script.")
 
 # Guarda en .env sin tocar el token de Meta
 lineas = [l for l in ENV.read_text(encoding="utf-8").splitlines() if not l.startswith("GOOGLE_ADS_")] if ENV.exists() else []
