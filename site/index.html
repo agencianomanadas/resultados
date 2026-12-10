@@ -394,14 +394,14 @@ function pintar(){
     $('prodCanalWrap').hidden=!PR.por_canal;if(!PR.por_canal)st.prodCanal='todo';
     $('prodCanal').value=st.prodCanal;
     const a=R.a<PR.desde?PR.desde:R.a;
-    $('prodsub').textContent=(R.a<PR.desde?`Disponible desde el ${fDia(PR.desde,{year:'numeric'})}. `:'')+'Toca una categoría para ver sus productos. Ventas netas de Shopify: pedidos reales, sin envío ni impuestos.';
+    $('prodsub').textContent=(R.a<PR.desde?`Disponible desde el ${fDia(PR.desde,{year:'numeric'})}. `:'')+'Toca una categoría para ver sus productos. '+(D.cliente.ventas_sh==='neta'?'Ventas netas de Shopify: pedidos reales, sin envío ni impuestos.':'Ventas totales de Shopify: pedidos reales, con envío e impuestos, como en el inicio del admin.');
     const cats={};let totV=0;
     for(const [d,it,cl,u,pe,v] of PR.filas){if(d<a||d>R.b||(st.prodCanal!=='todo'&&cl!==st.prodCanal))continue;
       const [nm,cat]=PR.items[it];const c=cats[cat]||(cats[cat]={n:cat,u:0,pe:0,v:0,p:{}});const q=c.p[nm]||(c.p[nm]={n:nm,u:0,pe:0,v:0});totV+=v;
       for(const o of [c,q]){o.u+=u;o.pe+=pe;o.v+=v}}
     const lista=Object.values(cats).sort((x,y)=>y.v-x.v||y.u-x.u);
     const fila=(o,cls,lab)=>`<tr class="${cls}"><td class="n">${lab}</td><td>${fN(o.u)}</td><td>${fN(o.pe)}</td><td>${fC(o.v)}</td><td>${fP(div(o.v,totV),1)}</td></tr>`;
-    $('tprod').innerHTML=`<thead><tr><th>Categoría / producto</th><th>Unidades</th><th>Pedidos</th><th>Ventas netas</th><th>% de las ventas</th></tr></thead><tbody>${
+    $('tprod').innerHTML=`<thead><tr><th>Categoría / producto</th><th>Unidades</th><th>Pedidos</th><th>${D.cliente.ventas_sh==='neta'?'Ventas netas':'Ventas totales'}</th><th>% de las ventas</th></tr></thead><tbody>${
       lista.length?lista.map(c=>{const ab=st.abiertas.includes(c.n);return fila(c,'cat',`<button type="button" data-cat="${esc(c.n)}" aria-expanded="${ab}">${ab?'▾':'▸'} ${esc(c.n)}</button>`)+(ab?Object.values(c.p).sort((x,y)=>y.v-x.v||y.u-x.u).slice(0,15).map(q=>fila(q,'pr',esc(q.n))).join(''):'')}).join('')
       :'<tr><td colspan="5" class="vacio">Sin ventas de productos en este periodo.</td></tr>'}</tbody>`;
     $('tprod').onclick=e=>{const b=e.target.closest('button[data-cat]');if(!b)return;const c=b.dataset.cat;st.abiertas=st.abiertas.includes(c)?st.abiertas.filter(x=>x!==c):[...st.abiertas,c];pintar()};
@@ -426,7 +426,7 @@ function pintar(){
 
   // pie
   const conv=(D.conversiones||[]).map(c=>`${c.p==='sh'?'Shopify':PLAT[c.p]?.n||''} se reporta en ${esc(c.de)} y se convirtió a ${esc(c.a)} con el tipo de cambio del día (1 ${esc(c.de)} = ${new Intl.NumberFormat(LOC,{maximumFractionDigits:4}).format(c.tasa)} ${esc(c.a)}).`).join(' ');
-  $('pie').textContent=`Datos de ${plats.map(p=>PLAT[p].n).join(', ')}${tienda?' y Shopify (tienda)':''}. Las ventas que reporta cada plataforma pueden coincidir entre sí; las de la tienda son los pedidos reales de Shopify, sin envío ni impuestos. Las plataformas ajustan las cifras de los últimos días.${!hayY?' Aún no hay datos del año anterior para este periodo.':''}${conv?' '+conv:''}`;
+  $('pie').textContent=`Datos de ${plats.map(p=>PLAT[p].n).join(', ')}${tienda?' y Shopify (tienda)':''}. Las ventas que reporta cada plataforma pueden coincidir entre sí; las de la tienda son los pedidos reales de Shopify${D.cliente.ventas_sh==='neta'?', sin envío ni impuestos':', con envío e impuestos'}. Las plataformas ajustan las cifras de los últimos días.${!hayY?' Aún no hay datos del año anterior para este periodo.':''}${conv?' '+conv:''}`;
 }
 
 $('custom').onsubmit=e=>{e.preventDefault();st.a=$('fa').value;st.b=$('fb').value;guardar();pintar()};

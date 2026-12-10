@@ -498,7 +498,7 @@ def fecha_ql(s):
 def shopify(cliente, desde, hasta):
     """Devuelve (canales, productos, moneda). canales: una fila por día y canal con sesiones, carritos,
     pagos, pedidos y ventas. productos: unidades, pedidos y ventas por día, producto y tipo de canal."""
-    ventas = "total_sales" if cliente.get("shopify_ventas") == "total_sales" else "net_sales"
+    ventas = "net_sales" if cliente.get("shopify_ventas") == "net_sales" else "total_sales"
     agg = {}
 
     def fila(d, ch):
@@ -572,12 +572,14 @@ def procesar(cliente, hoy, viejo, completo):
 
     filas, campanas, ads, avisos, conversiones, cobertura = [], {}, [], [], [], {}
     canales, productos = [], None
+    sh_neta = cliente.get("shopify_ventas") == "net_sales"
+    sh_marca = "humanos-" + ("net_sales" if sh_neta else "total_sales")
     sh_filtro = (viejo or {}).get("sh_filtro")
 
     def inicio(p):
         """Incremental: si lo publicado ya cubre el historial, solo se bajan los últimos días."""
         # Shopify: si lo publicado se calculó antes de filtrar bots, se reconstruye todo el historial una vez
-        if p == "sh" and (viejo or {}).get("sh_filtro") != "humanos":
+        if p == "sh" and (viejo or {}).get("sh_filtro") != sh_marca:
             return desde_total, False
         if not completo and cob_vieja.get(p) and cob_vieja[p] <= desde_total:
             return corte, True
@@ -637,7 +639,7 @@ def procesar(cliente, hoy, viejo, completo):
             if incremental:
                 ch = [x for x in (viejo or {}).get("canales", []) if x["d"] < desde] + ch
             canales, productos = ch, prod
-            sh_filtro = "humanos"
+            sh_filtro = sh_marca
             cobertura["sh"] = cob_vieja["sh"] if incremental else desde_total
             log(f"  Shopify: {len(ch)} filas de canales, {len(prod['items'])} productos")
         except Exception as e:
@@ -659,6 +661,7 @@ def procesar(cliente, hoy, viejo, completo):
         "cliente": {
             "nombre": cliente["nombre"],
             "moneda": destino_mon,
+            "ventas_sh": "neta" if sh_neta else "total",
             "locale": cliente.get("locale"),
             "logo": cliente.get("logo"),
             "resultado": etiqueta,
