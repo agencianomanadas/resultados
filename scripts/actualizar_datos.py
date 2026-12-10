@@ -685,7 +685,7 @@ def main():
     hoy = dt.date.today()
     con_avisos = 0
     for c in clientes:
-        log(f"→ {c['nombre']} ({c['slug']})")
+        log(f"→ {c['nombre']}")
         destino = SALIDA / f"{c['slug']}.json"
         viejo = anterior(destino)
         if viejo and viejo.get("version") != 2:
