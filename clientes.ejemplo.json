@@ -6,6 +6,8 @@
     "locale": "es-CL",
     "resultado": "ventas",
     "meta_account_id": "act_123456789",
-    "google_customer_id": "123-456-7890"
+    "google_customer_id": "123-456-7890",
+    "shopify_dominio": "mi-tienda.myshopify.com",
+    "shopify_clave": "mi-tienda"
   }
 ]

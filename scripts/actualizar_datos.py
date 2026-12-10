@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """
-Baja las métricas de Meta Ads, Google Ads y GA4 de cada cliente de clientes.json
+Baja las métricas de Meta Ads, Google Ads y Shopify de cada cliente de clientes.json
 y escribe site/data/<slug>.json, que es lo que lee el dashboard.
 
 Credenciales por variables de entorno (en GitHub van como Secrets):
   META_ACCESS_TOKEN               token de usuario del sistema (no caduca)
   GOOGLE_ADS_DEVELOPER_TOKEN
-  GOOGLE_ADS_CLIENT_ID            (también se usa para GA4)
+  GOOGLE_ADS_CLIENT_ID
   GOOGLE_ADS_CLIENT_SECRET
-  GOOGLE_ADS_REFRESH_TOKEN        autorizado con permisos de Google Ads y Analytics
+  GOOGLE_ADS_REFRESH_TOKEN        autorizado con permisos de Google Ads
   GOOGLE_ADS_LOGIN_CUSTOMER_ID    ID del MCC desde el que accedes (sin guiones)
+SHOPIFY_CREDENCIALES            JSON con las credenciales de cada tienda, por clave:
+                                {"rinostore": {"token": "shpat_..."},
+                                 "basko": {"client_id": "...", "client_secret": "..."}}
+                                (permisos de solo lectura: read_orders, read_products, read_reports)
 Opcionales:
   META_API_VERSION       (por defecto v24.0)
   GOOGLE_ADS_API_VERSION (por defecto v26)
@@ -40,7 +44,7 @@ META_VER = os.environ.get("META_API_VERSION", "v24.0")
 GADS_VER = os.environ.get("GOOGLE_ADS_API_VERSION", "v26")
 DIAS = int(os.environ.get("DIAS_HISTORIAL", "430"))
 REFRESCO = 35          # días que se vuelven a bajar siempre (las plataformas ajustan atribución)
-DIAS_PRODUCTOS = 90    # historial de productos de GA4
+DIAS_PRODUCTOS = 90    # historial de productos de Shopify
 
 META_ACCIONES = {
     "leads": ["lead"],
@@ -83,7 +87,14 @@ def ocultar(texto):
         v = os.environ.get(k, "").strip().strip("  ﻿​")
         if len(v) > 8:
             texto = texto.replace(v, "***")
-    return re.sub(r"(EAA[A-Za-z0-9]{20,}|ya29\.[A-Za-z0-9_\-.]{20,})", "***", texto)
+    try:  # tokens y secretos de SHOPIFY_CREDENCIALES
+        for cred in json.loads(os.environ.get("SHOPIFY_CREDENCIALES", "{}")).values():
+            for v in cred.values():
+                if isinstance(v, str) and len(v.strip()) > 8:
+                    texto = texto.replace(v.strip(), "***")
+    except (ValueError, AttributeError):
+        pass
+    return re.sub(r"(EAA[A-Za-z0-9]{20,}|ya29\.[A-Za-z0-9_\-.]{20,}|shp[a-z]{2}_[A-Za-z0-9]{20,})", "***", texto)
 
 
 def http(method, url, reintentos=2, **kw):
@@ -352,105 +363,187 @@ def estado_google(s):
     return {"ENABLED": "activa", "PAUSED": "pausada", "REMOVED": "archivada"}.get(s or "", "otra")
 
 
-# --------------------------------------------------------------------- GA4
-CANALES = {
-    "Organic Search": "Búsqueda orgánica", "Direct": "Directo", "Organic Social": "Redes orgánicas",
-    "Referral": "Referidos", "Email": "Email", "Organic Shopping": "Shopping orgánico",
-    "Organic Video": "Video orgánico", "Unassigned": "Sin asignar", "Affiliates": "Afiliados",
-    "SMS": "SMS", "Mobile Push Notifications": "Notificaciones", "Audio": "Audio",
-}
-RE_META = re.compile(r"(facebook|instagram|^fb$|^ig$|^meta|\.fb|messenger|threads)", re.I)
+# ------------------------------------------------------------------ Shopify
+# Todo sale de ShopifyQL (los mismos reportes que ve el dueño en su admin):
+#   sessions -> sesiones, sesiones con carrito y sesiones que llegaron al pago
+#   sales    -> pedidos y ventas netas (reales, no estimadas), y ventas por producto
+SHOPIFY_VER = os.environ.get("SHOPIFY_API_VERSION", "2026-10")
+MAX_FILAS_QL = 1000   # tope de filas por consulta de ShopifyQL: si se alcanza, se parte el rango
+_shopify_tokens = {}
+
+MEDIOS_PAGO = {"cpc", "paid", "ppc", "paid_social", "paidsocial", "paid-social", "paid_search", "paidsearch",
+               "paid-search", "ads", "cpm", "display", "paid_shopping", "paid_video"}
+RE_META = re.compile(r"(facebook|instagram|^fb$|^ig$|^meta|\.fb|messenger|threads|igshopping)", re.I)
 RE_GOOGLE = re.compile(r"(google|youtube)", re.I)
-PAGO = ("Paid Social", "Paid Search", "Paid Shopping", "Paid Video", "Display", "Cross-network", "Paid Other")
+CANAL_REFERIDO = {"search": "Búsqueda orgánica", "social": "Redes orgánicas", "email": "Email",
+                  "direct": "Directo", "paid": "Otros pagados", "unknown": "Otros", "": "Directo"}
 
 
-def canal_ga4(grupo, fuente, medio):
-    pagado = grupo in PAGO or (medio or "").lower() in ("cpc", "paid", "ppc", "paid_social", "paidsocial")
-    if pagado and RE_META.search(fuente or ""):
+def canal_shopify(fuente, medio, ref):
+    """Agrupa cada visita o pedido en un canal con sus UTM (y el tipo de referido de Shopify si no hay UTM).
+    Para que la pauta se atribuya bien, los anuncios deben llevar utm_source y utm_medium=paid (o cpc)."""
+    fuente = (fuente or "").strip()
+    medio = (medio or "").strip().lower()
+    ref = (ref or "").strip().lower()
+    pagado = medio in MEDIOS_PAGO or "paid" in medio
+    if pagado and RE_META.search(fuente):
         return "Meta Ads"
-    if pagado and RE_GOOGLE.search(fuente or ""):
+    if pagado and RE_GOOGLE.search(fuente):
         return "Google Ads"
+    if fuente.lower() == "google" and medio == "product_sync":
+        return "Google Merchant"
     if pagado:
         return "Otros pagados"
-    return CANALES.get(grupo, grupo or "Sin asignar")
+    if RE_META.search(fuente):
+        return "Redes orgánicas"
+    if medio == "email" or "email" in fuente.lower():
+        return "Email"
+    if fuente and ref in ("", "direct", "unknown"):
+        return "Otros"
+    return CANAL_REFERIDO.get(ref, "Otros")
 
 
-def ga4_report(pid, cuerpo):
-    url = f"https://analyticsdata.googleapis.com/v1beta/properties/{pid}:runReport"
-    filas, offset = [], 0
-    while True:
-        res = http("POST", url, headers={"Authorization": "Bearer " + google_token()},
-                   json={**cuerpo, "limit": 100000, "offset": offset})
-        dims = [d["name"] for d in res.get("dimensionHeaders", [])]
-        mets = [m["name"] for m in res.get("metricHeaders", [])]
-        for r in res.get("rows", []):
-            fila = {n: v["value"] for n, v in zip(dims, r.get("dimensionValues", []))}
-            fila.update({n: num(v["value"]) for n, v in zip(mets, r.get("metricValues", []))})
-            filas.append(fila)
-        offset += 100000
-        if offset >= res.get("rowCount", 0):
-            return filas, res.get("metadata", {}).get("currencyCode")
+def tipo_canal(canal):
+    return "m" if canal == "Meta Ads" else "g" if canal == "Google Ads" else "o"
 
 
-def fecha_ga4(s):
-    return f"{s[:4]}-{s[4:6]}-{s[6:]}"
-
-
-def ga4(cliente, desde, hasta):
-    pid = str(cliente["ga4_property_id"])
-    met = [{"name": n} for n in ("sessions", "addToCarts", "checkouts", "ecommercePurchases", "purchaseRevenue")]
-    filas_api, moneda = ga4_report(pid, {
-        "dateRanges": [{"startDate": desde, "endDate": hasta}],
-        "dimensions": [{"name": "date"}, {"name": "sessionDefaultChannelGroup"},
-                       {"name": "sessionSource"}, {"name": "sessionMedium"}],
-        "metrics": met})
-    agg = {}
-    for f in filas_api:
-        clave = (fecha_ga4(f["date"]), canal_ga4(f["sessionDefaultChannelGroup"], f["sessionSource"], f["sessionMedium"]))
-        a = agg.setdefault(clave, {"d": clave[0], "ch": clave[1], "se": 0, "a": 0, "k": 0, "co": 0, "v": 0.0})
-        a["se"] += int(f["sessions"])
-        a["a"] += int(f["addToCarts"])
-        a["k"] += int(f["checkouts"])
-        a["co"] += int(f["ecommercePurchases"])
-        a["v"] += f["purchaseRevenue"]
-    canales = sorted(({**a, "v": round(a["v"], 2)} for a in agg.values()), key=lambda x: (x["d"], x["ch"]))
-
-    # Productos: últimos 90 días, por día y por tipo de canal (Meta, Google, resto)
-    p_desde = max(desde, (dt.date.fromisoformat(hasta) - dt.timedelta(days=DIAS_PRODUCTOS - 1)).isoformat())
-    met_p = [{"name": n} for n in ("itemsViewed", "itemsAddedToCart", "itemsCheckedOut", "itemsPurchased", "itemRevenue")]
-    por_canal = True
+def credenciales_shopify(cliente):
+    """Lee SHOPIFY_CREDENCIALES, un JSON {clave: {"token": ...} o {"client_id": ..., "client_secret": ...}}."""
+    clave = cliente.get("shopify_clave") or cliente["slug"]
     try:
-        prod_api, _ = ga4_report(pid, {
-            "dateRanges": [{"startDate": p_desde, "endDate": hasta}],
-            "dimensions": [{"name": "date"}, {"name": "itemName"}, {"name": "itemCategory"},
-                           {"name": "sessionSource"}, {"name": "sessionMedium"}],
-            "metrics": met_p})
-    except RuntimeError as e:
-        log(f"  GA4: productos sin desglose por canal ({ocultar(str(e))[:120]})")
-        por_canal = False
-        prod_api, _ = ga4_report(pid, {
-            "dateRanges": [{"startDate": p_desde, "endDate": hasta}],
-            "dimensions": [{"name": "date"}, {"name": "itemName"}, {"name": "itemCategory"}],
-            "metrics": met_p})
+        todas = json.loads(os.environ["SHOPIFY_CREDENCIALES"])
+    except (KeyError, ValueError):
+        raise RuntimeError("falta el secret SHOPIFY_CREDENCIALES (o no es un JSON válido)")
+    if clave not in todas:
+        raise RuntimeError(f"SHOPIFY_CREDENCIALES no tiene la clave '{clave}'")
+    return todas[clave]
+
+
+def shopify_token(cliente):
+    dominio = cliente["shopify_dominio"].strip()
+    if dominio not in _shopify_tokens:
+        cred = credenciales_shopify(cliente)
+        if cred.get("token"):
+            _shopify_tokens[dominio] = cred["token"].strip()
+        else:  # app del Dev Dashboard: el token se pide con client_id y client_secret y dura 24 h
+            res = http("POST", f"https://{dominio}/admin/oauth/access_token", data={
+                "grant_type": "client_credentials",
+                "client_id": cred["client_id"].strip(), "client_secret": cred["client_secret"].strip()})
+            _shopify_tokens[dominio] = res["access_token"]
+    return _shopify_tokens[dominio]
+
+
+def shopifyql(cliente, consulta):
+    """Corre una consulta de ShopifyQL. Devuelve (filas como dict, moneda de la tienda)."""
+    dominio = cliente["shopify_dominio"].strip()
+    gql = ("{ shop { currencyCode } shopifyqlQuery(query: " + json.dumps(consulta) + ") "
+           "{ parseErrors tableData { rows } } }")
+    for intento in range(5):
+        r = requests.post(f"https://{dominio}/admin/api/{SHOPIFY_VER}/graphql.json", json={"query": gql},
+                          headers={"X-Shopify-Access-Token": shopify_token(cliente)}, timeout=90)
+        if r.status_code in (429, 500, 502, 503, 504) and intento < 4:
+            time.sleep(10 * (intento + 1))
+            continue
+        if r.status_code >= 400:
+            raise RuntimeError(f"Shopify {r.status_code}: {ocultar(r.text[:300])}")
+        res = r.json()
+        errores = res.get("errors") or []
+        if errores and intento < 4 and "THROTTLED" in json.dumps(errores).upper():
+            time.sleep(15 * (intento + 1))
+            continue
+        if errores:
+            raise RuntimeError(f"Shopify: {ocultar(json.dumps(errores)[:300])}")
+        ql = res["data"]["shopifyqlQuery"]
+        if ql.get("parseErrors"):
+            raise RuntimeError(f"ShopifyQL: {ocultar(' | '.join(ql['parseErrors'])[:300])}")
+        filas = (ql.get("tableData") or {}).get("rows") or []
+        return filas, res["data"]["shop"]["currencyCode"]
+    raise RuntimeError("Shopify: demasiados reintentos")
+
+
+def shopifyql_rango(cliente, plantilla, desde, hasta):
+    """Corre la consulta por tramos de un mes; si un tramo llena el tope de filas, lo parte a la mitad."""
+    def tramo(ini, fin):
+        filas, moneda = shopifyql(cliente, plantilla.format(desde=ini.isoformat(), hasta=fin.isoformat()))
+        if len(filas) >= MAX_FILAS_QL and fin > ini:
+            medio = ini + (fin - ini) // 2
+            a, m1 = tramo(ini, medio)
+            b, m2 = tramo(medio + dt.timedelta(days=1), fin)
+            return a + b, m1 or m2
+        return filas, moneda
+    todas, moneda, ini, fin_total = [], None, dt.date.fromisoformat(desde), dt.date.fromisoformat(hasta)
+    while ini <= fin_total:
+        fin = min(ini + dt.timedelta(days=30), fin_total)
+        filas, moneda = tramo(ini, fin)
+        todas += filas
+        ini = fin + dt.timedelta(days=1)
+    return todas, moneda
+
+
+Q_SESIONES = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout "
+              "GROUP BY day, utm_source, utm_medium, referrer_source TIMESERIES day SINCE {desde} UNTIL {hasta}")
+Q_VENTAS = ("FROM sales SHOW orders, {ventas} "
+            "GROUP BY day, order_utm_source, order_utm_medium, order_referrer_source TIMESERIES day "
+            "SINCE {{desde}} UNTIL {{hasta}}")
+Q_PRODUCTOS = ("FROM sales SHOW quantity_ordered, orders, {ventas} "
+               "GROUP BY day, product_title, product_type, order_utm_source, order_utm_medium, order_referrer_source "
+               "TIMESERIES day SINCE {{desde}} UNTIL {{hasta}}")
+
+
+def fecha_ql(s):
+    return str(s)[:10]
+
+
+def shopify(cliente, desde, hasta):
+    """Devuelve (canales, productos, moneda). canales: una fila por día y canal con sesiones, carritos,
+    pagos, pedidos y ventas. productos: unidades, pedidos y ventas por día, producto y tipo de canal."""
+    ventas = "total_sales" if cliente.get("shopify_ventas") == "total_sales" else "net_sales"
+    agg = {}
+
+    def fila(d, ch):
+        return agg.setdefault((d, ch), {"d": d, "ch": ch, "se": 0, "a": 0, "k": 0, "co": 0, "v": 0.0})
+
+    ses, moneda = shopifyql_rango(cliente, Q_SESIONES, desde, hasta)
+    for f in ses:
+        x = fila(fecha_ql(f["day"]), canal_shopify(f.get("utm_source"), f.get("utm_medium"), f.get("referrer_source")))
+        x["se"] += int(num(f.get("sessions")))
+        x["a"] += int(num(f.get("sessions_with_cart_additions")))
+        x["k"] += int(num(f.get("sessions_that_reached_checkout")))
+
+    ped, _ = shopifyql_rango(cliente, Q_VENTAS.format(ventas=ventas), desde, hasta)
+    for f in ped:
+        if not num(f.get("orders")) and not num(f.get(ventas)):
+            continue
+        x = fila(fecha_ql(f["day"]), canal_shopify(f.get("order_utm_source"), f.get("order_utm_medium"),
+                                                   f.get("order_referrer_source")))
+        x["co"] += int(num(f.get("orders")))
+        x["v"] += num(f.get(ventas))
+    canales = sorted(({**a, "v": round(a["v"], 2)} for a in agg.values() if any((a["se"], a["a"], a["k"], a["co"], a["v"]))),
+                     key=lambda x: (x["d"], x["ch"]))
+
+    # Productos: últimos DIAS_PRODUCTOS días, siempre completos (no dependen de la actualización incremental)
+    p_desde = max(desde_historial(cliente, hasta), (dt.date.fromisoformat(hasta) - dt.timedelta(days=DIAS_PRODUCTOS - 1)).isoformat())
+    prod_api, _ = shopifyql_rango(cliente, Q_PRODUCTOS.format(ventas=ventas), p_desde, hasta)
     items, idx_items, aggp = [], {}, {}
     for f in prod_api:
-        nombre = f["itemName"] if f["itemName"] not in ("(not set)", "") else "Sin nombre"
-        cat = f["itemCategory"] if f["itemCategory"] not in ("(not set)", "") else "Sin categoría"
+        nombre = (f.get("product_title") or "").strip()
+        if not nombre or not (num(f.get("quantity_ordered")) or num(f.get(ventas))):
+            continue
+        cat = (f.get("product_type") or "").strip() or "Sin categoría"
         if (nombre, cat) not in idx_items:
             idx_items[(nombre, cat)] = len(items)
             items.append([nombre, cat])
-        cl = "o"
-        if por_canal:
-            ch = canal_ga4("Paid Other" if (f.get("sessionMedium", "").lower() in ("cpc", "paid", "ppc", "paid_social")) else "",
-                           f.get("sessionSource", ""), f.get("sessionMedium", ""))
-            cl = "m" if ch == "Meta Ads" else "g" if ch == "Google Ads" else "o"
-        clave = (fecha_ga4(f["date"]), idx_items[(nombre, cat)], cl)
-        a = aggp.setdefault(clave, [0, 0, 0, 0, 0.0])
-        for i, m in enumerate(("itemsViewed", "itemsAddedToCart", "itemsCheckedOut", "itemsPurchased", "itemRevenue")):
-            a[i] += f[m]
-    productos = [[d, it, cl, int(a[0]), int(a[1]), int(a[2]), int(a[3]), round(a[4], 2)]
-                 for (d, it, cl), a in sorted(aggp.items()) if any(a)]
-    return canales, {"items": items, "filas": productos, "desde": p_desde, "por_canal": por_canal}, moneda
+        cl = tipo_canal(canal_shopify(f.get("order_utm_source"), f.get("order_utm_medium"), f.get("order_referrer_source")))
+        a = aggp.setdefault((fecha_ql(f["day"]), idx_items[(nombre, cat)], cl), [0, 0, 0.0])
+        a[0] += int(num(f.get("quantity_ordered")))
+        a[1] += int(num(f.get("orders")))
+        a[2] += num(f.get(ventas))
+    productos = [[d, it, cl, a[0], a[1], round(a[2], 2)] for (d, it, cl), a in sorted(aggp.items())]
+    return canales, {"items": items, "filas": productos, "desde": p_desde, "por_canal": True}, moneda
+
+
+def desde_historial(cliente, hasta):
+    return (dt.date.fromisoformat(hasta) - dt.timedelta(days=DIAS)).isoformat()
 
 
 # ------------------------------------------------------- datos anteriores
@@ -522,28 +615,35 @@ def procesar(cliente, hoy, viejo, completo):
                 if cv["p"] == p:
                     conversiones.append(cv)
 
-    if cliente.get("ga4_property_id"):
-        desde, incremental = inicio("ga")
+    if cliente.get("shopify_dominio"):
+        desde, incremental = inicio("sh")
         try:
-            ch, prod, moneda_ga = ga4(cliente, desde, hasta)
-            if moneda_ga and moneda_ga != destino_mon:
-                t = tasa(moneda_ga, destino_mon) or 1.0
+            ch, prod, moneda_sh = shopify(cliente, desde, hasta)
+            if moneda_sh and moneda_sh != destino_mon:
+                t = tasa(moneda_sh, destino_mon)
+                if t is None:
+                    raise RuntimeError(f"sin tipo de cambio {moneda_sh}→{destino_mon}")
                 for x in ch:
                     x["v"] = round(x["v"] * t, 2)
                 for x in prod["filas"]:
-                    x[7] = round(x[7] * t, 2)
+                    x[5] = round(x[5] * t, 2)
+                conversiones.append({"p": "sh", "de": moneda_sh, "a": destino_mon, "tasa": round(t, 6)})
+                log(f"  Shopify: convertido de {moneda_sh} a {destino_mon} (tasa {t:.4f})")
             if incremental:
                 ch = [x for x in (viejo or {}).get("canales", []) if x["d"] < desde] + ch
             canales, productos = ch, prod
-            cobertura["ga"] = cob_vieja["ga"] if incremental else desde_total
-            log(f"  GA4: {len(ch)} filas de canales, {len(prod['items'])} productos")
+            cobertura["sh"] = cob_vieja["sh"] if incremental else desde_total
+            log(f"  Shopify: {len(ch)} filas de canales, {len(prod['items'])} productos")
         except Exception as e:
-            log(f"  ERROR GA4: {ocultar(str(e))}")
-            avisos.append("Los datos de la tienda (GA4) no se pudieron actualizar en la última sincronización.")
-            canales = (viejo or {}).get("canales", [])
-            productos = (viejo or {}).get("productos")
-            if cob_vieja.get("ga"):
-                cobertura["ga"] = cob_vieja["ga"]
+            log(f"  ERROR Shopify: {ocultar(str(e))}")
+            avisos.append("Los datos de la tienda (Shopify) no se pudieron actualizar en la última sincronización.")
+            if cob_vieja.get("sh"):  # solo se conserva lo anterior si ya era de Shopify
+                canales = (viejo or {}).get("canales", [])
+                productos = (viejo or {}).get("productos")
+                cobertura["sh"] = cob_vieja["sh"]
+            for cv in (viejo or {}).get("conversiones", []):
+                if cv["p"] == "sh":
+                    conversiones.append(cv)
 
     etiqueta, singular = ETIQUETAS.get(cliente.get("resultado", "leads"), ETIQUETAS["leads"])
     return {
@@ -558,7 +658,7 @@ def procesar(cliente, hoy, viejo, completo):
             "resultado_singular": singular,
             "muestra_roas": cliente.get("resultado") == "ventas",
             "plataformas": [p for p, k in (("m", "meta_account_id"), ("g", "google_customer_id")) if cliente.get(k)],
-            "tienda": bool(cliente.get("ga4_property_id")),
+            "tienda": bool(cliente.get("shopify_dominio")),
         },
         "cobertura": cobertura,
         "filas": sorted(filas, key=lambda f: (f["d"], f["p"], f["k"])),

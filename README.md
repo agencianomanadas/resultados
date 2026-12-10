@@ -33,6 +33,7 @@ https://<tu-proyecto>.pages.dev/?c=casas-pradera-k7m2q9
 | `GOOGLE_ADS_CLIENT_SECRET` | Igual que el anterior. |
 | `GOOGLE_ADS_REFRESH_TOKEN` | Igual que el anterior. El usuario de Google detrás de este token debe tener acceso a las cuentas de los clientes. |
 | `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | El ID del MCC que tiene vinculadas las cuentas de los clientes de Nómada, sin guiones. |
+| `SHOPIFY_CREDENCIALES` | Un JSON en una sola línea con las credenciales de cada tienda, por clave. Ver la sección *Conectar Shopify*. |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare → My Profile → API Tokens → plantilla "Edit Cloudflare Workers", o un token con permiso *Cloudflare Pages: Edit*. |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare → Workers & Pages → aparece en la barra lateral derecha. |
 
@@ -61,6 +62,8 @@ Añade un bloque a `clientes.json`:
   "resultado": "leads",
   "meta_account_id": "act_123456789",
   "google_customer_id": "123-456-7890",
+  "shopify_dominio": "mi-tienda.myshopify.com",
+  "shopify_clave": "mi-tienda",
   "logo": "https://.../logo.png"
 }
 ```
@@ -70,9 +73,27 @@ Añade un bloque a `clientes.json`:
 - Si el cliente solo pauta en una plataforma, deja fuera la otra cuenta; los filtros se ajustan solos.
 - Ambas cuentas deben estar en la misma moneda.
 - **Opcional `meta_acciones`:** lista de action_types de Meta que cuentan como resultado, si el cliente mide algo distinto (por ejemplo `["offsite_conversion.fb_pixel_custom"]`).
+- **Opcional `shopify_dominio` y `shopify_clave`:** si el cliente tiene tienda Shopify, el dashboard muestra su embudo, sus canales y sus productos con pedidos reales. `shopify_clave` es el nombre con el que guardaste sus credenciales (si no la pones, se usa el `slug`).
+- **Opcional `shopify_ventas`:** `net_sales` (por defecto, sin envío ni impuestos) o `total_sales` (incluye envío e impuestos, más parecido a lo que reporta Meta).
 - **Opcional `logo`:** URL de una imagen que aparece junto al nombre de Nómada.
 
 Haz commit y la siguiente corrida ya lo incluye.
+
+## Conectar Shopify
+
+El script lee de cada tienda los mismos reportes que ve el dueño en su admin (ShopifyQL): sesiones, sesiones con carrito, sesiones que llegaron al pago, pedidos y ventas, y ventas por producto. No lee datos personales de clientes.
+
+1. En la tienda, crea una app con acceso de solo lectura y estos permisos: `read_reports`, `read_orders` y `read_products`. Las apps nuevas se crean en el Dev Dashboard de Shopify (dev.shopify.com) y se instalan en la tienda; las apps personalizadas antiguas siguen funcionando.
+2. Guarda las credenciales de todas las tiendas en un solo secret `SHOPIFY_CREDENCIALES`, en una línea:
+
+```json
+{"rinostore": {"token": "shpat_..."}, "basko": {"client_id": "...", "client_secret": "..."}}
+```
+
+   Con `token` (app personalizada) se usa tal cual. Con `client_id` y `client_secret` (Dev Dashboard) el script pide un token nuevo en cada corrida, porque dura 24 horas.
+3. En `clientes.json`, pon `shopify_dominio` (el `.myshopify.com`) y `shopify_clave` (la clave del JSON de arriba).
+
+Para atribuir bien los canales, los anuncios deben llevar UTM: Meta con `utm_source=facebook&utm_medium=paid` y Google Ads con `utm_source=google&utm_medium=cpc` (en Google, ponlo como plantilla de seguimiento a nivel cuenta). Sin UTM, esas visitas y pedidos caen en "Redes orgánicas", "Búsqueda orgánica" o "Directo".
 
 ## 5. Probar en tu computador
 
@@ -89,6 +110,8 @@ cd site && python -m http.server 8000
 - **Inversión:** `spend` en Meta; `cost_micros` en Google.
 - **Clics:** en Meta son clics en el enlace (`inline_link_clicks`); en Google, clics normales.
 - **Resultados:** en Meta, la suma de las acciones configuradas (`lead` por defecto); en Google, `conversions`, es decir, las conversiones marcadas como principales en la cuenta.
+- **Tienda (Shopify):** sesiones, sesiones con carrito y sesiones que llegaron al pago vienen del reporte de sesiones. Pedidos y ventas netas vienen del reporte de ventas, así que son los reales de la tienda. Cada visita y cada pedido se asigna a un canal con sus UTM (Meta Ads, Google Ads, Google Merchant, orgánico, directo, email u otros).
+- **Productos:** unidades, pedidos y ventas netas de los últimos 90 días, por categoría (tipo de producto en Shopify) y producto.
 - **Anuncios destacados:** los de mayor inversión en los últimos 30 días. Las miniaturas de Meta se renuevan en cada corrida.
 - Se guardan 95 días de historial, lo suficiente para comparar "Mes pasado" contra el mes anterior.
 

@@ -47,7 +47,8 @@ gh variable set URL_SITIO -R "$OWNER/$REPO" --body "https://$OWNER.github.io/$RE
 for k in GOOGLE_ADS_DEVELOPER_TOKEN GOOGLE_ADS_CLIENT_ID GOOGLE_ADS_CLIENT_SECRET GOOGLE_ADS_REFRESH_TOKEN GOOGLE_ADS_LOGIN_CUSTOMER_ID; do
   v="${(P)k}"; [ -n "$v" ] && printf '%s' "$v" | gh secret set "$k" -R "$OWNER/$REPO"
 done
-unset META_ACCESS_TOKEN
+[ -n "$SHOPIFY_CREDENCIALES" ] && printf '%s' "$SHOPIFY_CREDENCIALES" | gh secret set SHOPIFY_CREDENCIALES -R "$OWNER/$REPO"
+unset META_ACCESS_TOKEN SHOPIFY_CREDENCIALES
 
 echo "→ Subiendo el código…"
 git push -u origin main
