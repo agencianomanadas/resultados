@@ -385,7 +385,7 @@ def canal_shopify(fuente, medio, ref):
     fuente = (fuente or "").strip()
     medio = (medio or "").strip().lower()
     ref = (ref or "").strip().lower()
-    pagado = medio in MEDIOS_PAGO or "paid" in medio
+    pagado = medio in MEDIOS_PAGO or any(x in medio for x in ("paid", "cpc", "ppc"))
     if pagado and RE_META.search(fuente):
         return "Meta Ads"
     if pagado and RE_GOOGLE.search(fuente):
@@ -481,6 +481,7 @@ def shopifyql_rango(cliente, plantilla, desde, hasta):
 
 
 Q_SESIONES = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout "
+              "WHERE human_or_bot_session = 'human' "
               "GROUP BY day, utm_source, utm_medium, referrer_source TIMESERIES day SINCE {desde} UNTIL {hasta}")
 Q_VENTAS = ("FROM sales SHOW orders, {ventas} "
             "GROUP BY day, order_utm_source, order_utm_medium, order_referrer_source TIMESERIES day "
@@ -571,9 +572,13 @@ def procesar(cliente, hoy, viejo, completo):
 
     filas, campanas, ads, avisos, conversiones, cobertura = [], {}, [], [], [], {}
     canales, productos = [], None
+    sh_filtro = (viejo or {}).get("sh_filtro")
 
     def inicio(p):
         """Incremental: si lo publicado ya cubre el historial, solo se bajan los últimos días."""
+        # Shopify: si lo publicado se calculó antes de filtrar bots, se reconstruye todo el historial una vez
+        if p == "sh" and (viejo or {}).get("sh_filtro") != "humanos":
+            return desde_total, False
         if not completo and cob_vieja.get(p) and cob_vieja[p] <= desde_total:
             return corte, True
         return desde_total, False
@@ -632,6 +637,7 @@ def procesar(cliente, hoy, viejo, completo):
             if incremental:
                 ch = [x for x in (viejo or {}).get("canales", []) if x["d"] < desde] + ch
             canales, productos = ch, prod
+            sh_filtro = "humanos"
             cobertura["sh"] = cob_vieja["sh"] if incremental else desde_total
             log(f"  Shopify: {len(ch)} filas de canales, {len(prod['items'])} productos")
         except Exception as e:
@@ -648,6 +654,7 @@ def procesar(cliente, hoy, viejo, completo):
     etiqueta, singular = ETIQUETAS.get(cliente.get("resultado", "leads"), ETIQUETAS["leads"])
     return {
         "version": 2,
+        "sh_filtro": sh_filtro,
         "generado": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "cliente": {
             "nombre": cliente["nombre"],
