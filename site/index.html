@@ -54,6 +54,7 @@ h2{font-size:23px;line-height:1.2;margin:0;font-weight:700}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .kpi{background:var(--panel);padding:15px 17px}
 .kpi .l{font-size:14px;color:var(--muted)}
+.kpi svg.sp{display:block;width:100%;height:38px;margin-top:8px;overflow:visible}
 .kpi .v{font-family:Urbanist,Inter,sans-serif;font-size:clamp(24px,2.5vw,32px);font-weight:700;line-height:1.15;margin:3px 0 4px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .d{font-size:13px;color:var(--muted);line-height:1.5;white-space:nowrap}
 .d .g{color:var(--good);font-weight:600}.d .b{color:var(--bad);font-weight:600}.d .n{color:var(--ink);font-weight:600}
@@ -156,6 +157,11 @@ footer{padding:28px 0 40px;font-size:13px;color:var(--muted)}
   <div id="avisos"></div>
   <main id="app" hidden>
     <p class="resumen" id="resumen"></p>
+
+    <section class="panel" id="sResT" hidden>
+      <div class="ph"><div><h2>Resumen de la tienda</h2><p class="sub" id="rtsub">Las mismas cifras que muestra el inicio de Shopify para este periodo.</p></div></div>
+      <div class="kpis" id="kpisT"></div>
+    </section>
 
     <section class="panel" id="sTienda" hidden>
       <div class="ph"><div><h2>Embudo de la tienda</h2><p class="sub">De la visita a la venta. Cada paso muestra cuántos avanzaron al siguiente.</p></div></div>
@@ -273,7 +279,12 @@ const CAMPOS=['s','i','c','r','v','lp','atc','ic','vp','q25','q50','q75','q100',
 function sumaAds(fs){const t={};for(const k of CAMPOS)t[k]=0;for(const f of fs)for(const k of CAMPOS)t[k]+=f[k]||0;
   t.cpr=div(t.s,t.r);t.ctr=div(t.c,t.i);t.cpc=div(t.s,t.c);t.roas=div(t.v,t.s);t.cvr=div(t.r,t.c);return t}
 const adsEn=(a,b,p)=>D.filas.filter(f=>f.d>=a&&f.d<=b&&(p?f.p===p:(st.plat==='todo'||f.p===st.plat)));
-function sumaT(fs){const t={se:0,a:0,k:0,co:0,v:0};for(const f of fs){t.se+=f.se;t.a+=f.a;t.k+=f.k;t.co+=f.co;t.v+=f.v}return t}
+function sumaT(fs){const t={se:0,a:0,k:0,cc:0,co:0,v:0,vp:0,x:false};for(const f of fs){t.se+=f.se;t.a+=f.a;t.k+=f.k;t.co+=f.co;t.v+=f.v;if(f.cc!=null){t.x=true;t.cc+=f.cc;t.vp+=f.vp||0}}
+  // igual que Shopify: conversión = sesiones que completaron la compra / sesiones; valor medio = (brutas - descuentos) / pedidos
+  t.cr=div(t.x?t.cc:t.co,t.se);t.aov=div(t.x?t.vp:t.v,t.co);return t}
+function spark(vals,col){const n=vals.length;if(n<2)return'';const ok=vals.filter(v=>v!=null&&isFinite(v));const mx=Math.max(...ok,0)||1;
+  const pts=vals.map((v,i)=>`${(i/(n-1)*100).toFixed(2)},${(36-(v==null||!isFinite(v)?0:v)/mx*34).toFixed(2)}`).join(' ');
+  return `<svg class="sp" viewBox="0 0 100 38" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`}
 const canEn=(a,b)=>(D.canales||[]).filter(f=>f.d>=a&&f.d<=b);
 
 function botones(el,ops,val,fn){el.innerHTML=ops.map(([k,t])=>`<button type="button" data-k="${k}" aria-pressed="${k===val}">${esc(t)}</button>`).join('');
@@ -312,8 +323,8 @@ function pintar(){
   let fr;
   if(tienda){
     fr=`Entre el ${fDia(R.a)} y el ${fDia(R.b)} la tienda recibió <b>${fN(T.se)} sesiones</b> y cerró <b>${fN(T.co)} ventas</b> por <b>${fCk(T.v)}</b>`;
-    fr+=T.se?`: <b>${fP(div(T.co,T.se))}</b> de las visitas terminó comprando.`:'.';
-    const p=TP.co?(T.co-TP.co)/TP.co:null;
+    fr+=T.se?`: <b>${fP(T.cr)}</b> de las visitas terminó comprando.`:'.';
+    const p=TP.v?(T.v-TP.v)/TP.v:null;
     if(p!=null&&Math.abs(p)>=.02)fr+=` Las ventas <span class="${p>0?'up':'dn'}">${p>0?'subieron':'bajaron'} ${Math.round(Math.abs(p)*100)}%</span> frente al periodo anterior.`;
   }else{
     fr=`Entre el ${fDia(R.a)} y el ${fDia(R.b)} se invirtieron <b>${fC(A.s)}</b> y se consiguieron <b>${fN(A.r)} ${res}</b>`;
@@ -322,6 +333,18 @@ function pintar(){
   }
   if(!A.s&&!A.r&&!T.se)fr='No hubo actividad en este periodo.';
   $('resumen').innerHTML=fr;
+
+  // tienda: resumen como el inicio de Shopify
+  $('sResT').hidden=!tienda;
+  if(tienda){
+    const porDia={};for(const f of canEn(R.a,R.b))(porDia[f.d]||(porDia[f.d]=[])).push(f);
+    const ds=dias(R.a,R.b).map(d=>sumaT(porDia[d]||[]));
+    const KT=[[D.cliente.ventas_sh==='neta'?'Ventas netas':'Ventas totales',fCk(T.v),'v','bueno',d=>d.v],
+      ['Valor medio del pedido',fC(T.aov),'aov','bueno',d=>d.aov],
+      ['Sesiones',fN(T.se),'se','bueno',d=>d.se],
+      ['Tasa de conversión',fP(T.cr),'cr','bueno',d=>d.cr]];
+    $('kpisT').innerHTML=KT.map(([l,v,k,t,f])=>`<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${v}</div><div class="d">${dos(T[k],TP[k],TY[k],t)}</div>${spark(ds.map(f),'var(--google)')}</div>`).join('');
+  }
 
   // tienda: embudo
   $('sTienda').hidden=$('sCanales').hidden=!tienda;
@@ -335,7 +358,7 @@ function pintar(){
       if(i<3){const nx=E[i+1][2],verbo=['añadió al carrito','llegó al pago','compró'][i],r=div(T[nx],T[k]);
         h+=`<div class="paso"><span></span><span>${r!=null&&r>1?`↓ Más inicios de pago que carritos: muchos compran directo sin pasar por el carrito`:`↓ <b>${fP(r,1)}</b> ${verbo}`}</span><span></span></div>`}
     });
-    h+=`<div class="total">Conversión total de la tienda: <b>${fP(div(T.co,T.se))}</b> · Ingresos ${fC(T.v)} · Ticket promedio ${fC(div(T.v,T.co))} <span class="d">· ${delta(div(T.co,T.se),div(TP.co,TP.se),'bueno')} conversión vs. periodo anterior</span></div>`;
+    h+=`<div class="total">Tasa de conversión: <b>${fP(T.cr)}</b> · Ventas ${fC(T.v)} · Valor medio del pedido ${fC(T.aov)} <span class="d">· ${delta(T.cr,TP.cr,'bueno')} conversión vs. periodo anterior</span></div>`;
     $('embudo').innerHTML=h;
 
     // canales

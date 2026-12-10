@@ -480,10 +480,11 @@ def shopifyql_rango(cliente, plantilla, desde, hasta):
     return todas, moneda
 
 
-Q_SESIONES = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout "
+Q_SESIONES = ("FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout, "
+              "sessions_that_completed_checkout "
               "WHERE human_or_bot_session = 'human' "
               "GROUP BY day, utm_source, utm_medium, referrer_source TIMESERIES day SINCE {desde} UNTIL {hasta}")
-Q_VENTAS = ("FROM sales SHOW orders, {ventas} "
+Q_VENTAS = ("FROM sales SHOW orders, {ventas}, gross_sales, discounts "
             "GROUP BY day, order_utm_source, order_utm_medium, order_referrer_source TIMESERIES day "
             "SINCE {{desde}} UNTIL {{hasta}}")
 Q_PRODUCTOS = ("FROM sales SHOW quantity_ordered, orders, {ventas} "
@@ -502,7 +503,7 @@ def shopify(cliente, desde, hasta):
     agg = {}
 
     def fila(d, ch):
-        return agg.setdefault((d, ch), {"d": d, "ch": ch, "se": 0, "a": 0, "k": 0, "co": 0, "v": 0.0})
+        return agg.setdefault((d, ch), {"d": d, "ch": ch, "se": 0, "a": 0, "k": 0, "cc": 0, "co": 0, "v": 0.0, "vp": 0.0})
 
     ses, moneda = shopifyql_rango(cliente, Q_SESIONES, desde, hasta)
     for f in ses:
@@ -510,6 +511,7 @@ def shopify(cliente, desde, hasta):
         x["se"] += int(num(f.get("sessions")))
         x["a"] += int(num(f.get("sessions_with_cart_additions")))
         x["k"] += int(num(f.get("sessions_that_reached_checkout")))
+        x["cc"] += int(num(f.get("sessions_that_completed_checkout")))
 
     ped, _ = shopifyql_rango(cliente, Q_VENTAS.format(ventas=ventas), desde, hasta)
     for f in ped:
@@ -519,7 +521,10 @@ def shopify(cliente, desde, hasta):
                                                    f.get("order_referrer_source")))
         x["co"] += int(num(f.get("orders")))
         x["v"] += num(f.get(ventas))
-    canales = sorted(({**a, "v": round(a["v"], 2)} for a in agg.values() if any((a["se"], a["a"], a["k"], a["co"], a["v"]))),
+        # base del "valor medio del pedido" de Shopify: ventas brutas + descuentos (sin envío, impuestos ni devoluciones)
+        x["vp"] += num(f.get("gross_sales")) + num(f.get("discounts"))
+    canales = sorted(({**a, "v": round(a["v"], 2), "vp": round(a["vp"], 2)} for a in agg.values()
+                      if any((a["se"], a["a"], a["k"], a["co"], a["v"]))),
                      key=lambda x: (x["d"], x["ch"]))
 
     # Productos: últimos DIAS_PRODUCTOS días, siempre completos (no dependen de la actualización incremental)
@@ -541,6 +546,31 @@ def shopify(cliente, desde, hasta):
         a[2] += num(f.get(ventas))
     productos = [[d, it, cl, a[0], a[1], round(a[2], 2)] for (d, it, cl), a in sorted(aggp.items())]
     return canales, {"items": items, "filas": productos, "desde": p_desde, "por_canal": True}, moneda
+
+
+def control_shopify(cliente, canales, hasta, tasa_cambio=1):
+    """Compara los totales que se publican con los que da Shopify sin agrupar (mes actual, mes anterior y
+    últimos 30 días). Si algo no cuadra queda en el log como NO CUADRA."""
+    ventas = "net_sales" if cliente.get("shopify_ventas") == "net_sales" else "total_sales"
+    h = dt.date.fromisoformat(hasta)
+    ini_mes = h.replace(day=1)
+    fin_ant = ini_mes - dt.timedelta(days=1)
+    rangos = [("mes actual", ini_mes, h), ("mes anterior", fin_ant.replace(day=1), fin_ant),
+              ("últimos 30 días", h - dt.timedelta(days=29), h)]
+    malos = []
+    for nombre, a, b in rangos:
+        a, b = a.isoformat(), b.isoformat()
+        s, _ = shopifyql(cliente, f"FROM sessions SHOW sessions, sessions_that_completed_checkout "
+                                  f"WHERE human_or_bot_session = 'human' SINCE {a} UNTIL {b}")
+        v, _ = shopifyql(cliente, f"FROM sales SHOW orders, {ventas} SINCE {a} UNTIL {b}")
+        ref = {"se": num((s or [{}])[0].get("sessions")), "cc": num((s or [{}])[0].get("sessions_that_completed_checkout")),
+               "co": num((v or [{}])[0].get("orders")), "v": num((v or [{}])[0].get(ventas)) * tasa_cambio}
+        nuestro = {k: sum(x.get(k, 0) for x in canales if a <= x["d"] <= b) for k in ref}
+        for k in ref:
+            if abs(nuestro[k] - ref[k]) > max(1, abs(ref[k]) * 0.001):
+                malos.append(f"{nombre} {k}: dashboard {nuestro[k]:.0f} vs Shopify {ref[k]:.0f}")
+    log("  CONTROL Shopify: " + ("OK, cuadra con Shopify (mes actual, mes anterior, 30 días)" if not malos
+                                 else "NO CUADRA → " + "; ".join(malos)))
 
 
 def desde_historial(cliente, hasta):
@@ -573,7 +603,7 @@ def procesar(cliente, hoy, viejo, completo):
     filas, campanas, ads, avisos, conversiones, cobertura = [], {}, [], [], [], {}
     canales, productos = [], None
     sh_neta = cliente.get("shopify_ventas") == "net_sales"
-    sh_marca = "humanos-" + ("net_sales" if sh_neta else "total_sales")
+    sh_marca = "v3-" + ("net_sales" if sh_neta else "total_sales")
     sh_filtro = (viejo or {}).get("sh_filtro")
 
     def inicio(p):
@@ -632,6 +662,7 @@ def procesar(cliente, hoy, viejo, completo):
                     raise RuntimeError(f"sin tipo de cambio {moneda_sh}→{destino_mon}")
                 for x in ch:
                     x["v"] = round(x["v"] * t, 2)
+                    x["vp"] = round(x["vp"] * t, 2)
                 for x in prod["filas"]:
                     x[5] = round(x[5] * t, 2)
                 conversiones.append({"p": "sh", "de": moneda_sh, "a": destino_mon, "tasa": round(t, 6)})
@@ -642,6 +673,10 @@ def procesar(cliente, hoy, viejo, completo):
             sh_filtro = sh_marca
             cobertura["sh"] = cob_vieja["sh"] if incremental else desde_total
             log(f"  Shopify: {len(ch)} filas de canales, {len(prod['items'])} productos")
+            try:
+                control_shopify(cliente, ch, hasta, (t if moneda_sh and moneda_sh != destino_mon else 1))
+            except Exception as e:
+                log(f"  CONTROL Shopify: no se pudo comprobar ({ocultar(str(e))[:150]})")
         except Exception as e:
             log(f"  ERROR Shopify: {ocultar(str(e))}")
             avisos.append("Los datos de la tienda (Shopify) no se pudieron actualizar en la última sincronización.")
