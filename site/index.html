@@ -299,7 +299,8 @@ function pintar(){
   $('cliente').textContent=C.nombre;
   const gen=new Date(D.generado),min=Math.round((Date.now()-gen)/60000);
   $('upd').textContent=(esDemo?'Datos de ejemplo · ':'')+'Actualizado '+(min<2?'hace un momento':min<90?`hace ${min} min`:'el '+gen.toLocaleString(LOC,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}));
-  $('avisos').innerHTML=(D.avisos||[]).map(a=>`<div class="aviso">${esc(a)} Mostramos los últimos datos disponibles.</div>`).join('');
+  const viejos=!esDemo&&min>120?[`Los datos se actualizaron por última vez ${min<2880?`hace ${Math.round(min/60)} horas`:'el '+gen.toLocaleString(LOC,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}, así que pueden faltar las ventas más recientes. Se actualizan solos cada hora.`]:[];
+  $('avisos').innerHTML=viejos.map(a=>`<div class="aviso">${esc(a)}</div>`).join('')+(D.avisos||[]).map(a=>`<div class="aviso">${esc(a)} Mostramos los últimos datos disponibles.</div>`).join('');
 
   const todas=[...D.filas.map(f=>f.d),...(D.canales||[]).map(f=>f.d)];
   const hoy=todas.reduce((m,d)=>d>m?d:m,'0')||iso(new Date()), minD=todas.reduce((m,d)=>d<m?d:m,hoy);
