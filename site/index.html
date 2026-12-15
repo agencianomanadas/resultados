@@ -49,6 +49,13 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .resumen b{font-weight:700}.resumen .up{color:var(--good)}.resumen .dn{color:var(--bad)}
 section.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin-top:18px}
 .ph{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
+/* secciones desplegables: se abren y cierran al tocar el título */
+.plegable>.ph>.tit{cursor:pointer;flex:1 1 auto;border-radius:8px;outline-offset:4px}
+.plegable>.ph>.tit h2{display:flex;align-items:center;gap:10px}
+.plegable>.ph>.tit h2::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-3px);transition:transform .2s}
+.plegable.cerrado>.ph>.tit h2::after{transform:rotate(-45deg)}
+.plegable.cerrado>*:not(.ph),.plegable.cerrado>.ph>*:not(.tit){display:none}
+.plegable.cerrado>.ph{margin-bottom:0}
 h2{font-size:23px;line-height:1.2;margin:0;font-weight:700}
 .sub{font-size:14px;color:var(--muted);margin:3px 0 0}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -500,6 +507,20 @@ function dibujar(){
 }
 function nice(max,n){const raw=max/n,p=10**Math.floor(Math.log10(raw)),s=[1,2,2.5,5,10].find(x=>x*p>=raw)*p;const o=[];for(let v=0;v<=max;v+=s)o.push(v);return o}
 const ro=new ResizeObserver(()=>dibujar());ro.observe(fig);
+// secciones desplegables (todas menos el resumen); se recuerda cuáles dejó abiertas cada visitante
+{let abiertas=[];try{abiertas=JSON.parse(localStorage.getItem('secciones_abiertas')||'[]')}catch(e){}
+ document.querySelectorAll('main section.panel').forEach((sec,i)=>{
+  if(sec.id==='sResT')return;
+  const clave=sec.id||('s'+i),tit=sec.querySelector('.ph>div');if(!tit)return;
+  sec.classList.add('plegable');tit.classList.add('tit');tit.setAttribute('role','button');tit.tabIndex=0;
+  const fijar=ab=>{sec.classList.toggle('cerrado',!ab);tit.setAttribute('aria-expanded',ab)};
+  fijar(abiertas.includes(clave));
+  const alternar=()=>{const ab=sec.classList.contains('cerrado');fijar(ab);
+    abiertas=ab?[...new Set([...abiertas,clave])]:abiertas.filter(x=>x!==clave);
+    try{localStorage.setItem('secciones_abiertas',JSON.stringify(abiertas))}catch(e){}};
+  tit.addEventListener('click',alternar);
+  tit.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();alternar()}});
+ });}
 
 cargar();
 setInterval(()=>{if(slug&&!document.hidden)cargar()},15*60*1000);
