@@ -426,10 +426,17 @@ def shopify_token(cliente):
         if cred.get("token"):
             _shopify_tokens[dominio] = cred["token"].strip()
         else:  # app del Dev Dashboard: el token se pide con client_id y client_secret y dura 24 h
-            res = http("POST", f"https://{dominio}/admin/oauth/access_token", data={
-                "grant_type": "client_credentials",
-                "client_id": cred["client_id"].strip(), "client_secret": cred["client_secret"].strip()})
-            _shopify_tokens[dominio] = res["access_token"]
+            cid, sec = cred["client_id"].strip(), cred["client_secret"].strip()
+            r = requests.post(f"https://{dominio}/admin/oauth/access_token", timeout=60, data={
+                "grant_type": "client_credentials", "client_id": cid, "client_secret": sec})
+            if r.status_code >= 400:
+                # explica el rechazo sin mostrar la clave: título de la página o error JSON, y forma de los datos
+                m = re.search(r"<title>(.*?)</title>", r.text, re.S) or re.search(r'"error[^"]*"\s*:\s*"([^"]+)"', r.text)
+                motivo = (m.group(1).strip() if m else r.text[:120]).replace("\n", " ")
+                forma = (f"client_id de {len(cid)} caracteres ({'hex' if re.fullmatch('[0-9a-f]+', cid) else 'no hex'}), "
+                         f"secreto de {len(sec)} caracteres, {'empieza por shpss_' if sec.startswith('shpss_') else 'NO empieza por shpss_'}" if len(sec) > 6 else "secreto vacío o muy corto")
+                raise RuntimeError(f"Shopify rechazó las credenciales ({r.status_code}): {motivo}. Recibido: {forma}")
+            _shopify_tokens[dominio] = r.json()["access_token"]
     return _shopify_tokens[dominio]
 
 
