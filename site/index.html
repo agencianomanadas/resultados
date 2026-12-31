@@ -176,7 +176,7 @@ footer{padding:28px 0 40px;font-size:13px;color:var(--muted)}
     <p class="resumen" id="resumen"></p>
 
     <section class="panel" id="sResT" hidden>
-      <div class="ph"><div><h2>Resumen de la tienda</h2><p class="sub" id="rtsub">Las mismas cifras que muestra el inicio de Shopify para este periodo.</p></div></div>
+      <div class="ph"><div><h2>Resumen de la tienda</h2><p class="sub" id="rtsub">Ventas, sesiones y conversión como en el inicio de Shopify, junto a la inversión en ads del periodo.</p></div></div>
       <div class="kpis" id="kpisT"></div>
     </section>
 
@@ -361,7 +361,10 @@ function pintar(){
       ['Valor medio del pedido',fC(T.aov),'aov','bueno',d=>d.aov],
       ['Sesiones',fN(T.se),'se','bueno',d=>d.se],
       ['Tasa de conversión',fP(T.cr),'cr','bueno',d=>d.cr]];
-    $('kpisT').innerHTML=KT.map(([l,v,k,t,f])=>`<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${v}</div><div class="d">${dos(T[k],TP[k],TY[k],t)}</div>${spark(ds.map(f),'var(--google)')}</div>`).join('');
+    const adsDia={};for(const f of adsEn(R.a,R.b))adsDia[f.d]=(adsDia[f.d]||0)+(f.s||0);
+    const lblInv=st.plat==='m'?'Inversión en Meta Ads':st.plat==='g'?'Inversión en Google Ads':'Inversión en ads';
+    $('kpisT').innerHTML=KT.map(([l,v,k,t,f])=>`<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${v}</div><div class="d">${dos(T[k],TP[k],TY[k],t)}</div>${spark(ds.map(f),'var(--google)')}</div>`).join('')
+      +`<div class="kpi"><div class="l">${esc(lblInv)}</div><div class="v">${fCk(A.s)}</div><div class="d">${dos(A.s,P.s,Yx.s,'neutro')}</div>${spark(dias(R.a,R.b).map(d=>adsDia[d]||0),'var(--google)')}</div>`;
   }
 
   // tienda: embudo

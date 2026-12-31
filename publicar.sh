@@ -3,7 +3,7 @@
 # Los tokens se leen de .env y se cargan como Secrets: nunca se suben al repo ni se muestran.
 set -e
 cd "$(dirname "$0")"
-REPO="nomada-dashboard"
+REPO="resultados"
 
 if ! command -v gh >/dev/null 2>&1; then
   if command -v brew >/dev/null 2>&1; then
@@ -17,7 +17,7 @@ if ! gh auth status >/dev/null 2>&1; then
   echo "→ Inicia sesión en GitHub (se abre el navegador)…"
   gh auth login --web --git-protocol https
 fi
-OWNER=$(gh api user -q .login)
+OWNER="agencianomanadas"   # organización dueña del repo
 echo "→ Cuenta de GitHub: $OWNER"
 
 # Repo local (sin .env, sin clientes.json, sin datos)
@@ -33,7 +33,7 @@ fi
 # Repo en GitHub
 if ! gh repo view "$OWNER/$REPO" >/dev/null 2>&1; then
   echo "→ Creando el repo público $OWNER/$REPO…"
-  gh repo create "$REPO" --public --description "Dashboard de resultados de campañas" >/dev/null
+  gh repo create "$OWNER/$REPO" --public --description "Dashboard de resultados de campañas" >/dev/null
 fi
 git remote get-url origin >/dev/null 2>&1 || git remote add origin "https://github.com/$OWNER/$REPO.git"
 gh auth setup-git >/dev/null 2>&1 || true
