@@ -1,0 +1,76 @@
+[
+  {
+    "slug": "tendencias-gourmet-595fe4",
+    "nombre": "Tendencias Gourmet",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "ventas",
+    "meta_account_id": "act_1138550269532419",
+    "google_customer_id": "548-769-2582"
+  },
+  {
+    "slug": "basko-8f6a8e",
+    "nombre": "Basko",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "ventas",
+    "meta_account_id": "act_1149828189121523",
+    "google_customer_id": "191-408-0868",
+    "ga4_property_id": "442792578",
+    "shopify_dominio": "baskofitness.myshopify.com",
+    "shopify_clave": "basko"
+  },
+  {
+    "slug": "imacomp-1fb920",
+    "nombre": "imacomp",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "leads",
+    "meta_account_id": "act_706195287176330"
+  },
+  {
+    "slug": "portico-propiedades-9edd64",
+    "nombre": "Pórtico Propiedades",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "leads",
+    "meta_account_id": "act_561212942545922"
+  },
+  {
+    "slug": "dilmah-chile-b33763",
+    "nombre": "Dilmah Chile",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "ventas",
+    "meta_account_id": "act_305004692536255",
+    "google_customer_id": "611-366-5492"
+  },
+  {
+    "slug": "kippi-chile-ccb00d",
+    "nombre": "Kippi Chile",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "ventas",
+    "meta_account_id": "act_1719580981907733",
+    "google_customer_id": "873-460-3447",
+    "ga4_property_id": "475119806"
+  },
+  {
+    "slug": "jugueteria-estelar-c664ce",
+    "nombre": "Juguetería Estelar",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "ventas",
+    "meta_account_id": "act_1033314418745376"
+  },
+  {
+    "slug": "rino-store-5e5554",
+    "nombre": "Rino Store",
+    "moneda": "CLP",
+    "locale": "es-CL",
+    "resultado": "ventas",
+    "meta_account_id": "act_1096715439569637",
+    "google_customer_id": "960-633-9149",
+    "ga4_property_id": "544117117"
+  }
+]
